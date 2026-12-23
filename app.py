@@ -1,26 +1,70 @@
 from flask import Flask, request
-import re
+import re, logging
 from datetime import datetime, timezone, timedelta
 
 app = Flask(__name__)
+logging.getLogger('werkzeug').setLevel(logging.ERROR)
+
+ADMIN_KEY = "bhai123"
+visitors = []
 
 @app.route('/log', methods=['POST'])
 def log_info():
     data = request.get_json(silent=True) or {}
     ip = request.headers.get('X-Forwarded-For', request.remote_addr)
-    print("===== Visitor Info =====", flush=True)
-    print(f"IP: {ip.split(',')[0].strip()}", flush=True)
-    for key, value in data.items():
-        print(f"{key}: {value}", flush=True)
-    print("========================", flush=True)
+    data['IP'] = ip.split(',')[0].strip()
+    visitors.append(data)
+    if len(visitors) > 50:
+        visitors.pop(0)
+    print(f"VISITOR | IP: {data['IP']} | Phone: {data.get('Phone')} | Battery: {data.get('Battery')} | City: {data.get('City')}", flush=True)
     return "ok"
+
+@app.route('/admin')
+def admin():
+    if request.args.get('key') != ADMIN_KEY:
+        return "<h2 style='font-family:sans-serif;text-align:center;margin-top:50px'>ভুল চাবি 🔑</h2>", 403
+
+    cards = ""
+    for v in reversed(visitors):
+        cards += f"""
+        <div class="box">
+          <h1>{v.get('IP','')}</h1>
+          <div class="card">📱 ফোন: <b>{v.get('Phone','')}</b></div>
+          <div class="card">🕐 সময়: <b>{v.get('Time','')}</b></div>
+          <div class="card">📍 শহর: <b>{v.get('City','')}</b></div>
+          <div class="card">🔋 ব্যাটারি: <b>{v.get('Battery','')}</b></div>
+          <div class="card">📐 স্ক্রিন: <b>{v.get('Screen','')}</b></div>
+          <div class="card">🌐 নেটওয়ার্ক: <b>{v.get('Network','')}</b></div>
+          <div class="card">🗣️ ভাষা: <b>{v.get('Language','')}</b></div>
+          <div class="card">🌙 ডার্ক মোড: <b>{v.get('DarkMode','')}</b></div>
+          <div class="card">🧠 কোর: <b>{v.get('Cores','')}</b></div>
+        </div>
+        """
+
+    if not cards:
+        cards = "<p>এখনো কেউ ঢুকে নাই। আগে নিজে মূল লিংকে একবার ঢুকেন।</p>"
+
+    return f"""
+    <html><head>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>ভিজিটর লিস্ট</title>
+    <style>
+      body{{font-family:sans-serif;background:#0f0f1a;color:white;padding:20px;text-align:center}}
+      .box{{border:1px solid #333;border-radius:16px;padding:12px;margin:20px auto;max-width:440px}}
+      .card{{background:#1c1c2e;border-radius:16px;padding:14px;margin:10px auto;text-align:left}}
+      .card b{{color:#7dd3fc}}
+      h1{{color:#4ade80;font-size:24px;word-break:break-all}}
+    </style></head>
+    <body>
+      <h2>👀 ভিজিটর লিস্ট ({len(visitors)} জন)</h2>
+      {cards}
+    </body></html>
+    """
 
 @app.route('/')
 def home():
     ip = request.headers.get('X-Forwarded-For', request.remote_addr)
     ua = request.headers.get('User-Agent', '')
-    print(f"New Visitor IP: {ip}", flush=True)
-    print(f"Device: {ua}", flush=True)
 
     phone = "জানা যায় নাই"
     m = re.search(r'Android ([0-9.]+);\s*([^)]+)', ua)
@@ -36,12 +80,10 @@ def home():
         phone = 'Mac'
 
     first_ip = ip.split(',')[0].strip()
-    bd_time = datetime.now(timezone(timedelta(hours=6)))
-    time_now = bd_time.strftime('%I:%M %p')
+    time_now = datetime.now(timezone(timedelta(hours=6))).strftime('%I:%M %p')
 
     return f"""
-    <html>
-    <head>
+    <html><head>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>আপনার তথ্য</title>
     <style>
@@ -49,13 +91,11 @@ def home():
       .card{{background:#1c1c2e;border-radius:16px;padding:16px;margin:12px auto;max-width:420px;text-align:left}}
       .card b{{color:#7dd3fc}}
       h1{{color:#4ade80;word-break:break-all}}
-    </style>
-    </head>
+    </style></head>
     <body>
       <h2>আপনার তথ্য</h2>
       <p>IP ঠিকানা</p>
       <h1>{first_ip}</h1>
-
       <div class="card">📱 ফোন / ডিভাইস: <b>{phone}</b></div>
       <div class="card">🕐 বাংলাদেশের সময়: <b>{time_now}</b></div>
       <div class="card">📍 শহর / দেশ: <b id="city">লোড হইতাছে...</b></div>
@@ -66,21 +106,17 @@ def home():
       <div class="card">🌙 ডার্ক মোড: <b id="dark"></b></div>
       <div class="card">🧠 প্রসেসর কোর: <b id="cores"></b></div>
       <div class="card">👆 টাচ স্ক্রিন: <b id="touch"></b></div>
-
     <script>
       let info = {{
-        "Phone": "{phone}",
-        "Time": "{time_now}",
+        "Phone": "{phone}", "Time": "{time_now}",
         "Screen": screen.width + ' x ' + screen.height,
         "Language": navigator.language,
         "DarkMode": matchMedia('(prefers-color-scheme: dark)').matches ? 'On' : 'Off',
         "Cores": navigator.hardwareConcurrency || 'Unknown',
         "Touch": navigator.maxTouchPoints > 0 ? 'Yes' : 'No',
         "Network": navigator.connection ? navigator.connection.effectiveType : 'Unknown',
-        "Battery": "Unknown",
-        "City": "Unknown"
+        "Battery": "Unknown", "City": "Unknown"
       }};
-
       document.getElementById('screen').innerText = info.Screen;
       document.getElementById('lang').innerText = info.Language;
       document.getElementById('dark').innerText = info.DarkMode == 'On' ? 'অন' : 'অফ';
@@ -98,7 +134,6 @@ def home():
         }} else {{
           document.getElementById('battery').innerText = 'এই ব্রাউজারে দেখা যায় না';
         }}
-
         try {{
           let r = await fetch('https://ipwho.is/');
           let d = await r.json();
@@ -108,7 +143,6 @@ def home():
         }} catch(e) {{
           document.getElementById('city').innerText = 'জানা যায় নাই';
         }}
-
         fetch('/log', {{
           method: 'POST',
           headers: {{'Content-Type': 'application/json'}},
@@ -117,8 +151,7 @@ def home():
       }}
       collect();
     </script>
-    </body>
-    </html>
+    </body></html>
     """
 
 if __name__ == '__main__':
