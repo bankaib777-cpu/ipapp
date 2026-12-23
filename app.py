@@ -1,8 +1,19 @@
 from flask import Flask, request
 import re
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 
 app = Flask(__name__)
+
+@app.route('/log', methods=['POST'])
+def log_info():
+    data = request.get_json(silent=True) or {}
+    ip = request.headers.get('X-Forwarded-For', request.remote_addr)
+    print("===== Visitor Info =====", flush=True)
+    print(f"IP: {ip.split(',')[0].strip()}", flush=True)
+    for key, value in data.items():
+        print(f"{key}: {value}", flush=True)
+    print("========================", flush=True)
+    return "ok"
 
 @app.route('/')
 def home():
@@ -12,9 +23,11 @@ def home():
     print(f"Device: {ua}", flush=True)
 
     phone = "জানা যায় নাই"
-    m = re.search(r'Android [^;]+;\s*([^)]+)', ua)
+    m = re.search(r'Android ([0-9.]+);\s*([^)]+)', ua)
     if m:
-        phone = m.group(1).replace('Build', '').strip()
+        version = m.group(1)
+        model = m.group(2).replace('Build', '').strip()
+        phone = f"Android {version} ফোন" if len(model) <= 2 else f"{model} (Android {version})"
     elif 'iPhone' in ua:
         phone = 'iPhone'
     elif 'Windows' in ua:
@@ -23,7 +36,8 @@ def home():
         phone = 'Mac'
 
     first_ip = ip.split(',')[0].strip()
-    time_now = datetime.now().strftime('%I:%M %p')
+    bd_time = datetime.now(timezone(timedelta(hours=6)))
+    time_now = bd_time.strftime('%I:%M %p')
 
     return f"""
     <html>
@@ -43,7 +57,7 @@ def home():
       <h1>{first_ip}</h1>
 
       <div class="card">📱 ফোন / ডিভাইস: <b>{phone}</b></div>
-      <div class="card">🕐 সার্ভারের সময়: <b>{time_now}</b></div>
+      <div class="card">🕐 বাংলাদেশের সময়: <b>{time_now}</b></div>
       <div class="card">📍 শহর / দেশ: <b id="city">লোড হইতাছে...</b></div>
       <div class="card">🔋 ব্যাটারি: <b id="battery">লোড হইতাছে...</b></div>
       <div class="card">📐 স্ক্রিন: <b id="screen"></b></div>
@@ -54,31 +68,54 @@ def home():
       <div class="card">👆 টাচ স্ক্রিন: <b id="touch"></b></div>
 
     <script>
-      document.getElementById('screen').innerText = screen.width + ' x ' + screen.height;
-      document.getElementById('lang').innerText = navigator.language;
-      document.getElementById('dark').innerText = matchMedia('(prefers-color-scheme: dark)').matches ? 'অন' : 'অফ';
-      document.getElementById('cores').innerText = navigator.hardwareConcurrency || 'জানা যায় নাই';
-      document.getElementById('touch').innerText = navigator.maxTouchPoints > 0 ? 'হ্যাঁ' : 'না';
+      let info = {{
+        "Phone": "{phone}",
+        "Time": "{time_now}",
+        "Screen": screen.width + ' x ' + screen.height,
+        "Language": navigator.language,
+        "DarkMode": matchMedia('(prefers-color-scheme: dark)').matches ? 'On' : 'Off',
+        "Cores": navigator.hardwareConcurrency || 'Unknown',
+        "Touch": navigator.maxTouchPoints > 0 ? 'Yes' : 'No',
+        "Network": navigator.connection ? navigator.connection.effectiveType : 'Unknown',
+        "Battery": "Unknown",
+        "City": "Unknown"
+      }};
 
-      let c = navigator.connection;
-      document.getElementById('net').innerText = c ? (c.effectiveType + ', প্রায় ' + c.downlink + ' Mbps') : 'জানা যায় নাই';
+      document.getElementById('screen').innerText = info.Screen;
+      document.getElementById('lang').innerText = info.Language;
+      document.getElementById('dark').innerText = info.DarkMode == 'On' ? 'অন' : 'অফ';
+      document.getElementById('cores').innerText = info.Cores;
+      document.getElementById('touch').innerText = info.Touch == 'Yes' ? 'হ্যাঁ' : 'না';
+      document.getElementById('net').innerText = info.Network;
 
-      if (navigator.getBattery) {{
-        navigator.getBattery().then(b => {{
-          document.getElementById('battery').innerText =
-            Math.round(b.level * 100) + '%' + (b.charging ? ', চার্জ হইতাছে ⚡' : ', চার্জ হইতাছে না');
+      async function collect() {{
+        if (navigator.getBattery) {{
+          try {{
+            let b = await navigator.getBattery();
+            info.Battery = Math.round(b.level * 100) + '%' + (b.charging ? ' charging' : '');
+            document.getElementById('battery').innerText = info.Battery;
+          }} catch(e) {{}}
+        }} else {{
+          document.getElementById('battery').innerText = 'এই ব্রাউজারে দেখা যায় না';
+        }}
+
+        try {{
+          let r = await fetch('https://ipwho.is/');
+          let d = await r.json();
+          let isp = d.connection ? (d.connection.isp || d.connection.org || '') : '';
+          info.City = (d.city || '') + ', ' + (d.country || '') + ' ' + isp;
+          document.getElementById('city').innerText = info.City;
+        }} catch(e) {{
+          document.getElementById('city').innerText = 'জানা যায় নাই';
+        }}
+
+        fetch('/log', {{
+          method: 'POST',
+          headers: {{'Content-Type': 'application/json'}},
+          body: JSON.stringify(info)
         }});
-      }} else {{
-        document.getElementById('battery').innerText = 'এই ব্রাউজারে দেখা যায় না';
       }}
-
-      fetch('https://ipapi.co/json/')
-        .then(r => r.json())
-        .then(d => {{
-          document.getElementById('city').innerText =
-            (d.city || '') + ', ' + (d.country_name || '') + ' (' + (d.org || '') + ')';
-        }})
-        .catch(() => document.getElementById('city').innerText = 'জানা যায় নাই');
+      collect();
     </script>
     </body>
     </html>
